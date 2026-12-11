@@ -199,6 +199,15 @@
     .top-product-info strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .top-product-info small { color: var(--muted); }
     .top-product-total { color: var(--navy); font-weight: 850; white-space: nowrap; }
+    .category-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 14px; }
+    .category-filter { display: inline-flex; align-items: center; gap: 6px; color: #464b5d; font-size: .82rem; }
+    .category-filter input { accent-color: var(--blue); }
+    .ranking-search { margin-bottom: 12px; }
+    .ranking-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+    .ranking-summary-card { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fbfbfd; }
+    .ranking-summary-card span { display: block; color: var(--muted); font-size: .72rem; }
+    .ranking-summary-card strong { display: block; margin-top: 4px; color: var(--navy); font-size: .92rem; overflow-wrap: anywhere; }
+    .product-category { display: inline-block; margin: 8px 0 0; padding: 4px 8px; border-radius: 999px; color: var(--blue); background: #eff2fb; font-size: .73rem; font-weight: 750; }
     .toolbar { display: flex; align-items: center; gap: 10px; }
     .search-input { width: min(280px, 48vw); }
     .product-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
@@ -387,6 +396,8 @@
 
       var STORAGE_KEY = "ki-pao-de-queijo-vendas-v1";
       var LEGACY_STORAGE_KEY = STORAGE_KEY + "-local-backup";
+      var PRODUCT_CATEGORY_STORAGE_KEY = STORAGE_KEY + "-product-categories";
+      var PRODUCT_CATEGORIES = ["Salgado", "Bebida", "Outros"];
       var SUPABASE_URL = "https://jksxlohdgsymdgccfwhg.supabase.co";
       var SUPABASE_PUBLIC_KEY = "sb_publishable_OkfmMszFK0lFwbfXQhSqJg_-uAkSjx0";
       var MANAGER_PASSWORD = "Gerente123";
@@ -401,6 +412,7 @@
         { id: "pix", label: "Pix", icon: "🔑" }
       ];
       var state = loadState();
+      var productCategories = loadProductCategories();
       var role = null;
       var activeView = "venda";
       var selectedProduct = null;
@@ -437,6 +449,44 @@
           return false;
         }
         return true;
+      }
+
+      function loadProductCategories() {
+        try {
+          var saved = JSON.parse(localStorage.getItem(PRODUCT_CATEGORY_STORAGE_KEY) || "{}");
+          if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+          var categories = {};
+          Object.keys(saved).forEach(function (id) {
+            if (PRODUCT_CATEGORIES.indexOf(saved[id]) !== -1) categories[id] = saved[id];
+          });
+          return categories;
+        } catch (error) {
+          console.error("Não foi possível carregar as categorias dos produtos.", error);
+          return {};
+        }
+      }
+
+      function setProductCategory(id, category) {
+        var hadPrevious = Object.prototype.hasOwnProperty.call(productCategories, id);
+        var previous = productCategories[id];
+        if (PRODUCT_CATEGORIES.indexOf(category) !== -1) productCategories[id] = category;
+        else delete productCategories[id];
+        try {
+          if (Object.keys(productCategories).length) {
+            localStorage.setItem(PRODUCT_CATEGORY_STORAGE_KEY, JSON.stringify(productCategories));
+          } else {
+            localStorage.removeItem(PRODUCT_CATEGORY_STORAGE_KEY);
+          }
+        } catch (error) {
+          if (hadPrevious) productCategories[id] = previous;
+          else delete productCategories[id];
+          throw new Error("Não foi possível salvar a categoria neste aparelho.");
+        }
+      }
+
+      function categoryForProduct(id, fallback) {
+        if (PRODUCT_CATEGORIES.indexOf(fallback) !== -1) return fallback;
+        return productCategories[id] || "Outros";
       }
 
       function preserveLocalDataForMigration() {
@@ -476,7 +526,10 @@
           code: product.code || "",
           name: product.name,
           price: Number(product.price),
-          image: product.image_url || ""
+          image: product.image_url || "",
+          category: PRODUCT_CATEGORIES.indexOf(product.category) !== -1
+            ? product.category
+            : categoryForProduct(product.id)
         };
       }
 
@@ -511,6 +564,7 @@
           code: product.code || "",
           name: product.name,
           price: Number(product.price),
+          category: categoryForProduct(product.id, product.category),
           image_url: imageUrl
         }).select("*").single();
         if (result.error) {
@@ -538,6 +592,9 @@
         var session = sessionResult.data.session;
         if (!session) throw new Error("A sessão anônima expirou. Entre novamente para importar os dados.");
         for (var productIndex = 0; productIndex < products.length; productIndex += 1) {
+          if (PRODUCT_CATEGORIES.indexOf(products[productIndex].category) !== -1) {
+            setProductCategory(products[productIndex].id, products[productIndex].category);
+          }
           await saveCloudProduct(products[productIndex]);
         }
         var saleBatchSize = 100;
@@ -711,6 +768,8 @@
                 ? document.getElementById("dashboardStart").value : "";
               var dashboardEnd = view === "painel" && document.getElementById("dashboardEnd")
                 ? document.getElementById("dashboardEnd").value : "";
+              var dashboardFilters = view === "painel" ? dashboardFilterState() :
+                { categories: PRODUCT_CATEGORIES.slice(), query: "" };
               await loadManagerData();
               renderAdmin();
               if (view === "vendas" && document.getElementById("salesDate")) {
@@ -719,7 +778,9 @@
               } else if (view === "painel" && document.getElementById("dashboardStart")) {
                 document.getElementById("dashboardStart").value = dashboardStart;
                 document.getElementById("dashboardEnd").value = dashboardEnd;
-                document.getElementById("dashboardBody").innerHTML = renderDashboardBody(dashboardStart, dashboardEnd);
+                document.getElementById("dashboardBody").innerHTML =
+                  renderDashboardBody(dashboardStart, dashboardEnd, dashboardFilters.categories, dashboardFilters.query);
+                bindDashboardRankingFilters();
               }
             } else if (role === "employee" && !cart.length && !salePayments.length &&
               editingCartIndex === null && editingPaymentIndex === null) {
@@ -937,6 +998,7 @@
           productId: selectedProduct.id,
           name: selectedProduct.name,
           code: selectedProduct.code || "",
+          category: categoryForProduct(selectedProduct.id, selectedProduct.category),
           unitPrice: Number(selectedProduct.price),
           quantity: quantityValue()
         });
@@ -1219,8 +1281,10 @@
           '<div id="dashboardBody">' + renderDashboardBody(today, today) + '</div>';
       }
 
-      function renderDashboardBody(startDate, endDate) {
+      function renderDashboardBody(startDate, endDate, selectedCategories, productQuery) {
         var sales = salesInRange(startDate, endDate);
+        selectedCategories = selectedCategories || PRODUCT_CATEGORIES.slice();
+        productQuery = productQuery || "";
         var received = sales.reduce(function (sum, sale) { return sum + saleAmountPaid(sale); }, 0);
         var sold = sales.reduce(function (sum, sale) { return sum + Number(sale.total || 0); }, 0);
         var methods = PAYMENT_METHODS.map(function (method) {
@@ -1231,7 +1295,7 @@
           }, 0) };
         });
         var maxMethod = Math.max.apply(null, methods.map(function (item) { return item.total; }).concat([1]));
-        var ranking = productRanking(sales);
+        var ranking = productRanking(sales, selectedCategories, productQuery);
         return '<div class="stats-grid">' +
           statCard("Recebido", money(received), "Soma dos valores pagos") +
           statCard("Vendido", money(sold), "Total dos itens registrados") +
@@ -1241,8 +1305,12 @@
           methods.map(function (method) {
             var pct = method.total ? Math.max(5, method.total / maxMethod * 100) : 0;
             return '<div><div class="bar-head"><span>' + method.label + '</span><strong>' + money(method.total) + '</strong></div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div></div>';
-          }).join("") + '</div></section><section class="panel"><div class="panel-title"><div><h2>Produtos mais vendidos</h2><span class="muted" style="font-size:.8rem">Ordenados pela quantidade vendida no período; o valor ao lado é o total vendido.</span></div></div>' +
-          renderRanking(ranking) + '</section></div>' +
+          }).join("") + '</div></section><section class="panel"><div class="panel-title"><div><h2>Produtos mais vendidos</h2><span class="muted" style="font-size:.8rem">Ranking completo da seleção por quantidade, com o total vendido por produto.</span></div></div>' +
+          '<div class="category-filters"><label class="category-filter"><input id="dashboardAllCategories" type="checkbox" ' + (selectedCategories.length === PRODUCT_CATEGORIES.length ? "checked" : "") + '> Todas as categorias</label>' +
+          PRODUCT_CATEGORIES.map(function (category) {
+            return '<label class="category-filter"><input type="checkbox" data-dashboard-category="' + category + '" ' + (selectedCategories.indexOf(category) !== -1 ? "checked" : "") + '> ' + category + '</label>';
+          }).join("") + '</div><input id="dashboardProductSearch" class="search-input ranking-search" type="search" value="' + escapeHtml(productQuery) + '" placeholder="Filtrar por produto" aria-label="Filtrar produtos mais vendidos">' +
+          '<div id="rankingSummary">' + renderRankingSummary(ranking) + '</div><div id="productRankingList">' + renderRanking(ranking) + '</div></section></div>' +
           '<section class="panel" style="margin-top:18px"><div class="panel-title"><div><h2>Mais vendidos por dia da semana</h2><span class="muted" style="font-size:.8rem">Considerando somente as datas selecionadas</span></div></div>' +
           renderWeekdayLeaders(sales) +
           '</section><section class="panel" style="margin-top:18px"><div class="panel-title"><h2>Configurações</h2></div><span><strong>Senha de demonstração</strong><br><small class="muted">A senha está no código público do site e pode ser encontrada por qualquer visitante.</small></span></section>' +
@@ -1253,26 +1321,89 @@
         return '<div class="stat-card"><span class="stat-label">' + label + '</span><strong class="stat-value">' + value + '</strong><span class="stat-note">' + note + '</span></div>';
       }
 
-      function productRanking(sales) {
+      function productRanking(sales, selectedCategories, productQuery) {
         var grouped = {};
+        var productCategoriesById = Object.create(null);
+        var productsById = Object.create(null);
+        selectedCategories = selectedCategories || PRODUCT_CATEGORIES;
+        var normalizedQuery = String(productQuery || "").trim().toLocaleLowerCase("pt-BR");
+        state.products.forEach(function (product) {
+          var category = categoryForProduct(product.id, product.category);
+          productCategoriesById[product.id] = category;
+          productsById[product.id] = product;
+          if (selectedCategories.indexOf(category) === -1 ||
+            (normalizedQuery && !String(product.name || "").toLocaleLowerCase("pt-BR").includes(normalizedQuery))) return;
+          grouped[product.id] = { name: product.name, category: category, quantity: 0, total: 0 };
+        });
         sales.forEach(function (sale) {
           saleItems(sale).forEach(function (item) {
+            var category = categoryForProduct(item.productId, productCategoriesById[item.productId] || item.category);
+            var currentProduct = productsById[item.productId];
+            var productName = currentProduct ? currentProduct.name : item.name;
+            if (selectedCategories.indexOf(category) === -1 ||
+              (normalizedQuery && !String(productName || "").toLocaleLowerCase("pt-BR").includes(normalizedQuery))) return;
             var key = item.productId || item.name;
-            if (!grouped[key]) grouped[key] = { name: item.name, quantity: 0, total: 0 };
+            if (!grouped[key]) grouped[key] = { name: item.name, category: category, quantity: 0, total: 0 };
             grouped[key].quantity += Number(item.quantity || 0);
             grouped[key].total += Number(item.total || Number(item.unitPrice || 0) * Number(item.quantity || 0));
           });
         });
         return Object.keys(grouped).map(function (key) { return grouped[key]; }).sort(function (a, b) {
-          return b.quantity - a.quantity || b.total - a.total;
+          return b.quantity - a.quantity || b.total - a.total || a.name.localeCompare(b.name, "pt-BR");
         });
       }
 
+      function renderRankingSummary(ranking) {
+        var totals = ranking.reduce(function (summary, product) {
+          summary.quantity += product.quantity;
+          summary.total += product.total;
+          return summary;
+        }, { quantity: 0, total: 0 });
+        return '<div class="ranking-summary"><div class="ranking-summary-card"><span>Produtos no filtro</span><strong>' + ranking.length + '</strong></div>' +
+          '<div class="ranking-summary-card"><span>Unidades vendidas</span><strong>' + totals.quantity + '</strong></div>' +
+          '<div class="ranking-summary-card"><span>Total vendido no filtro</span><strong>' + money(totals.total) + '</strong></div></div>';
+      }
+
       function renderRanking(ranking) {
-        if (!ranking.length) return '<div class="empty-state"><strong>Sem vendas para mostrar</strong>Os produtos mais vendidos aparecerão aqui.</div>';
-        return '<div>' + ranking.slice(0, 5).map(function (product, index) {
-          return '<div class="top-product"><span class="rank">' + (index + 1) + '</span><div class="top-product-info"><strong>' + escapeHtml(product.name) + '</strong><small>' + product.quantity + ' unidade(s)</small></div><span class="top-product-total">' + money(product.total) + '</span></div>';
+        if (!ranking.length) return '<div class="empty-state"><strong>Nenhum produto para esta seleção</strong>Ajuste as categorias ou a busca para consultar o ranking.</div>';
+        return '<div>' + ranking.map(function (product, index) {
+          return '<div class="top-product"><span class="rank">' + (index + 1) + '</span><div class="top-product-info"><strong>' + escapeHtml(product.name) + '</strong><small>' + product.quantity + ' unidade(s) · ' + escapeHtml(product.category) + '</small></div><span class="top-product-total">' + money(product.total) + '</span></div>';
         }).join("") + '</div>';
+      }
+
+      function dashboardFilterState() {
+        var categoryInputs = Array.prototype.slice.call(document.querySelectorAll("[data-dashboard-category]"));
+        var search = document.getElementById("dashboardProductSearch");
+        return {
+          categories: categoryInputs.length ?
+            categoryInputs.filter(function (input) { return input.checked; }).map(function (input) { return input.getAttribute("data-dashboard-category"); }) :
+            PRODUCT_CATEGORIES.slice(),
+          query: search ? search.value : ""
+        };
+      }
+
+      function bindDashboardRankingFilters() {
+        var categoryInputs = Array.prototype.slice.call(document.querySelectorAll("[data-dashboard-category]"));
+        var allCategories = document.getElementById("dashboardAllCategories");
+        var search = document.getElementById("dashboardProductSearch");
+        function updateRanking() {
+          var startInput = document.getElementById("dashboardStart");
+          var endInput = document.getElementById("dashboardEnd");
+          var selectedCategories = categoryInputs.filter(function (input) { return input.checked; })
+            .map(function (input) { return input.getAttribute("data-dashboard-category"); });
+          allCategories.checked = selectedCategories.length === PRODUCT_CATEGORIES.length;
+          var ranking = productRanking(salesInRange(startInput.value, endInput.value), selectedCategories, search.value);
+          document.getElementById("rankingSummary").innerHTML = renderRankingSummary(ranking);
+          document.getElementById("productRankingList").innerHTML = renderRanking(ranking);
+        }
+        allCategories.addEventListener("change", function () {
+          categoryInputs.forEach(function (input) { input.checked = allCategories.checked; });
+          updateRanking();
+        });
+        categoryInputs.forEach(function (input) {
+          input.addEventListener("change", updateRanking);
+        });
+        search.addEventListener("input", updateRanking);
       }
 
       function renderWeekdayLeaders(sales) {
@@ -1282,7 +1413,7 @@
           byWeekday[new Date(sale.createdAt).getDay()].push(sale);
         });
         return '<div>' + weekdays.map(function (weekday, index) {
-          var leader = productRanking(byWeekday[index])[0];
+          var leader = productRanking(byWeekday[index]).filter(function (product) { return product.quantity > 0; })[0];
           return '<div class="top-product"><span class="top-product-info"><strong>' + weekday + '</strong></span>' +
             (leader ? '<span class="top-product-info"><strong>' + escapeHtml(leader.name) + '</strong><small>' + leader.quantity + ' unidade(s)</small></span><span class="top-product-total">' + money(leader.total) + '</span>' :
               '<span class="muted" style="grid-column:span 2;font-size:.82rem">Sem vendas no período</span>') + '</div>';
@@ -1297,8 +1428,12 @@
             if (changedInput === startInput) endInput.value = startInput.value;
             else startInput.value = endInput.value;
           }
-          document.getElementById("dashboardBody").innerHTML = renderDashboardBody(startInput.value, endInput.value);
+          var filters = dashboardFilterState();
+          document.getElementById("dashboardBody").innerHTML =
+            renderDashboardBody(startInput.value, endInput.value, filters.categories, filters.query);
+          bindDashboardRankingFilters();
         }
+        bindDashboardRankingFilters();
         startInput.addEventListener("change", function () { updateDashboard(startInput); });
         endInput.addEventListener("change", function () { updateDashboard(endInput); });
         document.querySelectorAll("[data-period]").forEach(function (button) {
@@ -1439,12 +1574,12 @@
         var products = state.products.slice().sort(function (a, b) { return String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", { numeric: true }); });
         return '<section class="panel"><div class="panel-title"><div><h2>Produtos cadastrados</h2><span class="muted" style="font-size:.8rem">' + products.length + ' produto(s)</span></div><div class="toolbar"><input id="productFilter" class="search-input" type="search" placeholder="Buscar produto"><button id="addProduct" class="btn btn-primary">＋ Adicionar</button></div></div>' +
           '<div id="productCards" class="product-grid">' + (products.length ? products.map(productCard).join("") : '<div class="empty-state" style="grid-column:1/-1"><strong>Comece cadastrando seus produtos</strong>Adicione o número, o nome, o preço e uma foto para facilitar na hora da venda.<br><br><button class="btn btn-primary" id="addFirstProduct">＋ Cadastrar primeiro produto</button></div>') + '</div></section>' +
-          '<div class="notice" style="margin-top:16px">Produtos, fotos e vendas são compartilhados pelo Supabase entre os dispositivos conectados à internet.</div>';
+          '<div class="notice" style="margin-top:16px">Produtos, fotos, categorias e vendas são compartilhados pelo Supabase entre os dispositivos conectados à internet.</div>';
       }
 
       function productCard(product) {
         return '<article class="product-card" data-product-card="' + escapeHtml(product.id) + '">' + productImage(product) +
-          '<div class="product-card-body"><div class="product-card-top"><h3 title="' + escapeHtml(product.name) + '">' + escapeHtml(product.name) + '</h3><span class="product-number">' + (product.code ? "Nº " + escapeHtml(product.code) : "Sem nº") + '</span></div><p>' + money(product.price) + '</p>' +
+          '<div class="product-card-body"><div class="product-card-top"><h3 title="' + escapeHtml(product.name) + '">' + escapeHtml(product.name) + '</h3><span class="product-number">' + (product.code ? "Nº " + escapeHtml(product.code) : "Sem nº") + '</span></div><span class="product-category">' + escapeHtml(categoryForProduct(product.id, product.category)) + '</span><p>' + money(product.price) + '</p>' +
           '<div class="product-card-actions"><button class="btn btn-secondary btn-small" data-edit-product="' + escapeHtml(product.id) + '">Editar</button><button class="btn btn-danger btn-small" data-delete-product="' + escapeHtml(product.id) + '">Excluir</button></div></div></article>';
       }
 
@@ -1474,6 +1609,10 @@
           '<div class="modal-backdrop" id="productBackdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle"><h2 id="productModalTitle">' + (product ? "Editar produto" : "Novo produto") + '</h2><p>O número, o nome ou os dois podem identificar o produto.</p>' +
           '<form id="productForm"><div class="field"><label for="productCode">Número / código (opcional)</label><input id="productCode" type="text" inputmode="numeric" maxlength="20" aria-describedby="productCodeError" value="' + escapeHtml(product ? product.code || "" : "") + '" placeholder="Ex.: 1"><small id="productCodeError" class="field-error hidden" role="alert">Número/Código já está em uso.</small></div>' +
           '<div class="field"><label for="productName">Nome do produto (opcional)</label><input id="productName" type="text" maxlength="60" value="' + escapeHtml(product ? product.name : "") + '" placeholder="Ex.: Coxinha"></div>' +
+          '<div class="field"><label for="productCategory">Categoria</label><select id="productCategory" required>' +
+          PRODUCT_CATEGORIES.map(function (category) {
+            return '<option value="' + category + '"' + (categoryForProduct(product && product.id, product && product.category) === category ? " selected" : "") + '>' + category + '</option>';
+          }).join("") + '</select></div>' +
           '<div class="field"><label for="productPrice">Preço unitário (R$)</label><input id="productPrice" type="number" min="0.01" step="0.01" inputmode="decimal" required value="' + (product ? Number(product.price).toFixed(2) : "") + '" placeholder="0,00"></div>' +
           '<div class="field"><label>Foto do produto (opcional)</label><div class="image-upload"><img id="imagePreview" src="' + (draftImage || DEFAULT_PRODUCT_IMAGE) + '" alt="Prévia da foto"><input id="productImage" type="file" accept="image/*"></div><small class="muted">A imagem será reduzida para ocupar menos espaço.</small></div>' +
           '<div class="modal-actions"><button type="button" class="btn btn-secondary" id="cancelProduct">Cancelar</button><button id="saveProduct" class="btn btn-primary" type="submit">Salvar produto</button></div></form></section></div>';
@@ -1510,21 +1649,28 @@
           event.preventDefault();
           var code = document.getElementById("productCode").value.trim();
           var name = document.getElementById("productName").value.trim();
+          var category = document.getElementById("productCategory").value;
           var price = Number(document.getElementById("productPrice").value);
           if (!validateProductCode()) return;
           if (!code && !name) { showToast("Informe um número, um nome ou ambos."); return; }
+          if (PRODUCT_CATEGORIES.indexOf(category) === -1) { showToast("Escolha uma categoria válida."); return; }
           if (!Number.isFinite(price) || price <= 0) { showToast("Informe um preço maior que zero."); return; }
           var updated = {
             id: product ? product.id : ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now())),
             code: code,
             name: name || ("Produto " + code),
             price: Number(price.toFixed(2)),
-            image: draftImage
+            image: draftImage,
+            category: category
           };
+          var hadPreviousCategory = Object.prototype.hasOwnProperty.call(productCategories, updated.id);
+          var previousCategory = productCategories[updated.id];
           var saveButton = document.getElementById("saveProduct");
           saveButton.disabled = true;
           try {
+            setProductCategory(updated.id, category);
             var savedProduct = await saveCloudProduct(updated);
+            savedProduct.category = category;
             if (product) {
               var index = state.products.findIndex(function (item) { return item.id === product.id; });
               state.products[index] = savedProduct;
@@ -1534,6 +1680,11 @@
             renderAdmin();
             showToast(product ? "Produto atualizado na nuvem." : "Produto cadastrado na nuvem.");
           } catch (error) {
+            try {
+              setProductCategory(updated.id, hadPreviousCategory ? previousCategory : null);
+            } catch (categoryError) {
+              console.error("Não foi possível restaurar a categoria anterior.", categoryError);
+            }
             console.error("Não foi possível salvar o produto na nuvem.", error);
             showToast(error.message || "Não foi possível salvar o produto.");
             saveButton.disabled = false;
