@@ -397,6 +397,7 @@
       var STORAGE_KEY = "ki-pao-de-queijo-vendas-v1";
       var LEGACY_STORAGE_KEY = STORAGE_KEY + "-local-backup";
       var PRODUCT_CATEGORY_STORAGE_KEY = STORAGE_KEY + "-product-categories";
+      var ACTIVE_ROLE_SESSION_KEY = STORAGE_KEY + "-active-role";
       var PRODUCT_CATEGORIES = ["Salgado", "Bebida", "Outros"];
       var SUPABASE_URL = "https://jksxlohdgsymdgccfwhg.supabase.co";
       var SUPABASE_PUBLIC_KEY = "sb_publishable_OkfmMszFK0lFwbfXQhSqJg_-uAkSjx0";
@@ -729,8 +730,43 @@
         document.getElementById("welcome").classList.add("hidden");
         document.getElementById("app").classList.remove("hidden");
         document.getElementById("roleTag").textContent = nextRole === "admin" ? "Administrador" : "Funcionário";
+        try {
+          sessionStorage.setItem(ACTIVE_ROLE_SESSION_KEY, nextRole);
+        } catch (error) {
+          console.error("Não foi possível manter a área ativa após recarregar a página.", error);
+          showToast("O navegador não permitiu manter a sessão após recarregar.");
+        }
         render();
         startSyncPolling();
+      }
+
+      async function restoreActiveRole() {
+        var savedRole;
+        try {
+          savedRole = sessionStorage.getItem(ACTIVE_ROLE_SESSION_KEY);
+        } catch (error) {
+          console.error("Não foi possível recuperar a área ativa.", error);
+          showToast("Não foi possível restaurar a sessão. Entre novamente.");
+          return;
+        }
+        if (savedRole !== "employee" && savedRole !== "admin") return;
+        try {
+          if (savedRole === "employee") {
+            await signInEmployee();
+          } else {
+            await ensureAnonymousSession();
+            await loadManagerData();
+          }
+          showApp(savedRole);
+        } catch (error) {
+          console.error("Não foi possível restaurar a sessão.", error);
+          try {
+            sessionStorage.removeItem(ACTIVE_ROLE_SESSION_KEY);
+          } catch (storageError) {
+            console.error("Não foi possível limpar a sessão expirada.", storageError);
+          }
+          showToast(error.message || "Sua sessão expirou. Entre novamente.");
+        }
       }
 
       async function logout() {
@@ -744,6 +780,13 @@
             showToast("Não foi possível encerrar a sessão. Recarregue a página antes de sair.");
             return;
           }
+        }
+        try {
+          sessionStorage.removeItem(ACTIVE_ROLE_SESSION_KEY);
+        } catch (error) {
+          console.error("Não foi possível limpar a área salva nesta sessão.", error);
+          showToast("Não foi possível limpar a sessão salva neste navegador.");
+          return;
         }
         role = null;
         selectedProduct = null;
@@ -1799,6 +1842,7 @@
       });
       document.getElementById("adminLogin").addEventListener("click", openPinModal);
       document.getElementById("logout").addEventListener("click", logout);
+      restoreActiveRole();
     }());
   </script>
 </body>
